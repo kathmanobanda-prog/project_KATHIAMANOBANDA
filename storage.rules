@@ -1,0 +1,48 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Funciones auxiliares
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && (
+        request.auth.token.admin == true ||
+        firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 1. Imágenes de Productos y Catálogo:
+    // Lectura pública, solo administradores pueden subir, editar o borrar
+    match /products/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin() &&
+                      request.resource.size < 5 * 1024 * 1024 && // Máximo 5MB
+                      request.resource.contentType.matches('image/.*');
+    }
+
+    // 2. Comprobantes de pago / Transferencias adjuntos por clientes:
+    // Los clientes pueden subir comprobantes (imágenes o PDF) de hasta 10MB
+    // Solo administradores pueden verlos o descargarlos
+    match /receipts/{orderId}/{fileName} {
+      allow create: if request.resource.size < 10 * 1024 * 1024 &&
+                       request.resource.contentType.matches('(image/.*|application/pdf)');
+      allow read, delete: if isAdmin();
+    }
+
+    // 3. Archivos de perfil de usuario (avatars)
+    match /users/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAuthenticated() && request.auth.uid == userId &&
+                      request.resource.size < 3 * 1024 * 1024 &&
+                      request.resource.contentType.matches('image/.*');
+    }
+
+    // Denegar cualquier otra ruta no autorizada
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
